@@ -42,7 +42,7 @@ header.top h1 span{color:var(--accent)}
 .song .meta{flex:1;min-width:0}
 .song .title{font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .song .info{color:var(--sub);font-size:13px;margin-top:4px}
-.song .edit{background:transparent;padding:8px;color:var(--sub)}
+.song .edit{background:var(--panel2);padding:8px 12px;color:var(--text);font-size:14px;flex:none}
 .empty{color:var(--sub);text-align:center;padding:60px 20px;line-height:1.9}
 .fab{position:fixed;right:20px;bottom:calc(var(--sab) + 20px);width:60px;height:60px;border-radius:50%;
   font-size:30px;line-height:1;padding:0;box-shadow:0 6px 20px rgba(0,0,0,.4)}
@@ -81,7 +81,12 @@ header.top h1 span{color:var(--accent)}
   padding:12px 14px calc(var(--sab) + 12px);transition:transform .25s;backdrop-filter:blur(8px)}
 #controls.away{transform:translateY(110%)}
 .ctlTop{display:flex;align-items:center;gap:10px;margin-bottom:10px}
-.ctlTop .songName{flex:1;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ctlTop .songName{flex:1;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:pointer}
+.ctlTop .songName::after{content:" ✎";color:var(--sub);font-weight:400}
+#renameBox{position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:30;display:flex;align-items:center;justify-content:center;padding:20px}
+#renameBox .card{background:var(--panel);border-radius:16px;padding:18px;width:100%;max-width:420px}
+#renameBox input{width:100%;padding:12px;border-radius:10px;border:1px solid var(--line);background:var(--bg);outline:none;margin:10px 0 14px}
+#renameBox .row{display:flex;gap:8px;justify-content:flex-end}
 .ctlRow{display:flex;align-items:center;gap:10px}
 #playBtn{width:58px;height:58px;border-radius:50%;font-size:24px;padding:0;flex:none}
 .speedBox{flex:1;display:flex;align-items:center;gap:8px}
@@ -178,6 +183,17 @@ header.top h1 span{color:var(--accent)}
   </div>
 </section>
 
+<div id="renameBox" class="hidden">
+  <form class="card" id="renameForm">
+    <div style="font-weight:700">曲名を変更</div>
+    <input type="text" id="renameInput" enterkeyhint="done">
+    <div class="row">
+      <button type="button" class="ghost" id="renameCancel">キャンセル</button>
+      <button type="submit" class="primary">保存</button>
+    </div>
+  </form>
+</div>
+
 <div id="toast"></div>
 
 <script>
@@ -257,7 +273,7 @@ function renderList(){
         <div class="title">${esc(s.title)}</div>
         <div class="info">${capoLabel(s.capo)}・画像${s.images.length}枚・速度${s.speed}</div>
       </div>
-      <button class="edit" data-edit="${s.id}" aria-label="編集">✎</button>
+      <button class="edit" data-edit="${s.id}">編集</button>
     </div>`).join("");
 }
 $("search").addEventListener("input", renderList);
@@ -408,6 +424,24 @@ $("backBtn").onclick=closePlayer;
 $("hideCtl").onclick=hideControls;
 $("showCtl").onclick=showControls;
 $("toTop").onclick=()=>{ sc.scrollTop=0; };
+
+// 演奏画面で曲名をタップ → 名前を変更
+$("pName").onclick=()=>{
+  if(!cur) return;
+  pause(); $("renameInput").value=cur.title;
+  $("renameBox").classList.remove("hidden");
+  setTimeout(()=>{ $("renameInput").focus(); $("renameInput").select(); },50);
+};
+$("renameCancel").onclick=()=>$("renameBox").classList.add("hidden");
+$("renameBox").addEventListener("click",e=>{ if(e.target.id==="renameBox") $("renameBox").classList.add("hidden"); });
+$("renameForm").addEventListener("submit",async e=>{
+  e.preventDefault();
+  const t=$("renameInput").value.trim();
+  if(!t){ toast("曲名を入れてください"); return; }
+  cur.title=t; $("pName").textContent=t;
+  try{ await dbPut(cur); toast("曲名を変更しました"); }catch(err){ toast("保存に失敗しました"); }
+  $("renameBox").classList.add("hidden");
+});
 $("speed").addEventListener("input",()=>{ showSpeed(); saveSongSettings(); showControls(); hideControlsSoon(); });
 const nudge=d=>{ const s=$("speed"); s.value=Math.max(1,Math.min(100,+s.value+d)); showSpeed(); saveSongSettings(); showControls(); hideControlsSoon(); };
 $("slower").onclick=()=>nudge(-1);
@@ -426,6 +460,7 @@ sc.addEventListener("pointerup",()=>{ if(!moved){ toggle(); if(!playing&&!cdTime
 // キーボード（Bluetoothペダル等）：スペース=再生/停止、↑↓=速度
 document.addEventListener("keydown",e=>{
   if($("player").classList.contains("hidden")) return;
+  if(!$("renameBox").classList.contains("hidden")) return;
   if(e.code==="Space"||e.key==="Enter"||e.key==="PageDown"){ e.preventDefault(); toggle(); }
   else if(e.key==="ArrowUp"){ e.preventDefault(); nudge(1); }
   else if(e.key==="ArrowDown"){ e.preventDefault(); nudge(-1); }
