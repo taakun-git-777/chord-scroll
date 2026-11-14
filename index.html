@@ -142,7 +142,12 @@ header.top h1 span{color:var(--accent)}
       <label>コード譜の画像（上から順に表示）</label>
       <div id="imgList"></div>
       <div style="margin-top:8px">
-        <button class="ghost" id="pickBtn">画像を選ぶ</button>
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          <button class="ghost" id="pickBtn">画像を選ぶ</button>
+          <button class="primary hidden" id="stitchBtn">スクショを1枚につなげる</button>
+          <button class="ghost hidden" id="unstitchBtn">つなげる前に戻す</button>
+        </div>
+        <div class="status" id="stitchInfo" style="margin-top:8px;line-height:1.6"></div>
         <input type="file" id="fileInput" accept="image/*" multiple class="hidden">
       </div>
     </div>
@@ -322,8 +327,10 @@ function openEditor(song){
   paintCapo(); renderImgs();
   $("editor").classList.remove("hidden");
 }
-function closeEditor(){ $("editor").classList.add("hidden"); draft=null; $("fileInput").value=""; }
+function closeEditor(){ $("editor").classList.add("hidden"); draft=null; preStitch=null; $("fileInput").value=""; $("stitchInfo").textContent=""; }
 function renderImgs(){
+  $("stitchBtn").classList.toggle("hidden", !(draft.images.length>=2));
+  $("unstitchBtn").classList.toggle("hidden", !preStitch);
   $("imgList").innerHTML = draft.images.map((b,i)=>`
     <div class="imgItem">
       <img src="${blobURL(b)}" alt="">
@@ -342,6 +349,105 @@ $("imgList").addEventListener("click",e=>{
   renderImgs();
 });
 $("pickBtn").onclick=()=>$("fileInput").click();
+
+/* ===== スクショをつなげる ===== */
+let preStitch=null;
+const SIGW=64;
+function loadImg(blob){ return new Promise((res,rej)=>{ const i=new Image(); i.onload=()=>res(i); i.onerror=rej; i.src=blobURL(blob); }); }
+// 各行を横64点に縮めた明るさの並び（行ごとの特徴）を作る
+function rowSig(img,h){
+  const c=document.createElement("canvas"); c.width=SIGW; c.height=h;
+  const x=c.getContext("2d",{willReadFrequently:true}); x.drawImage(img,0,0,SIGW,h);
+  const d=x.getImageData(0,0,SIGW,h).data, g=new Float32Array(SIGW*h), m=new Float32Array(h), bl=new Uint8Array(h);
+  for(let r=0;r<h;r++){
+    let sum=0,mn=255,mx=0;
+    for(let k=0;k<SIGW;k++){ const i=r*SIGW+k, v=d[i*4]*0.3+d[i*4+1]*0.59+d[i*4+2]*0.11; g[i]=v; sum+=v; if(v<mn)mn=v; if(v>mx)mx=v; }
+    m[r]=sum/SIGW; bl[r]=(mx-mn<10)?1:0;
+  }
+  return {g,m,bl};
+}
+// 2つの行が同じ絵か（細い文字も見分けられるように1点ずつ比べる）
+function rowEq(A,ra,B,rb){
+  if(Math.abs(A.m[ra]-B.m[rb])>6) return false;
+  let big=0,sum=0; const oa=ra*SIGW, ob=rb*SIGW;
+  for(let k=0;k<SIGW;k++){ const x=Math.abs(A.g[oa+k]-B.g[ob+k]); sum+=x; if(x>24 && ++big>1) return false; }
+  return sum/SIGW<6;
+}
+// 前のスクショ A と次のスクショ B の、ずれ量・上下の固定部分を調べる
+function matchPair(A,B){
+  const lim=Math.floor(Math.min(A.h,B.h)*0.35);
+  // 1) B の文字のある行が A のどこにあるかを探し、多数決でずれ量を決める
+  const votes=new Map(), voters=[];
+  for(let y=0;y<B.h;y+=3){
+    if(B.bl[y]) continue;
+    if(y<A.h && rowEq(A,y,B,y)) continue;      // 同じ位置で同じ＝固定部分なので使わない
+    voters.push(y);
+    for(let x=y+1;x<A.h;x++) if(rowEq(A,x,B,y)) votes.set(x-y,(votes.get(x-y)||0)+1);
+  }
+  let sh=0,best=0;
+  for(const [k,v] of votes){ const tot=v+(votes.get(k-1)||0)*0.5+(votes.get(k+1)||0)*0.5; if(tot>best){best=tot;sh=k;} }
+  // 下の固定部分（同じ位置で同じ絵が下から続く範囲）
+  let b=0; while(b<lim && rowEq(A,A.h-1-b,B,B.h-1-b)) b++;
+  const possible=voters.filter(y=>y+sh<A.h-b).length;   // そのずれ量なら重なるはずの行数
+  if(best<4 || best<possible*0.4){
+    let t=0; while(t<lim && rowEq(A,t,B,t)) t++;
+    return {ok:false,b,start:t};
+  }
+  // 2) B の中で、A と内容がそろい始める行（上の固定部分の終わり）
+  let t=0;
+  for(let y=0;y<lim;y++){ if(!B.bl[y] && y+sh<A.h-b && rowEq(B,y,A,y+sh)){ t=y; break; } }
+  const start=Math.max(A.h-b-sh, t);
+  return {ok:true,b,start};
+}
+
+async function stitch(blobs){
+  const imgs=[]; for(const bl of blobs) imgs.push(await loadImg(bl));
+  const W=Math.min(imgs[0].naturalWidth,1200);
+  const S=imgs.map(im=>{ const h=Math.round(im.naturalHeight*W/im.naturalWidth); return {im,h,...rowSig(im,h)}; });
+  const pairs=[]; for(let i=0;i<S.length-1;i++){ pairs.push(matchPair(S[i],S[i+1])); await new Promise(r=>setTimeout(r,0)); }
+  const segs=[], misses=[];
+  for(let k=0;k<S.length;k++){
+    const bEnd = k<S.length-1 ? pairs[k].b : pairs[k-1].b;
+    let start=0;
+    if(k>0){ const p=pairs[k-1]; start=p.start; if(!p.ok) misses.push(k); }
+    const end=S[k].h-bEnd;
+    if(end>start) segs.push({s:S[k],sy:start,sh:end-start});
+  }
+  // 1枚が大きすぎると端末で表示できないので、長い場合は見えない継ぎ目で分けて保存
+  const MAXH=Math.min(12000,Math.floor(16000000/W));
+  const total=segs.reduce((a,x)=>a+x.sh,0), outs=[];
+  let y=0;
+  while(y<total){
+    const h=Math.min(MAXH,total-y), c=document.createElement("canvas"); c.width=W; c.height=h;
+    const x=c.getContext("2d"); x.fillStyle="#fff"; x.fillRect(0,0,W,h);
+    let pos=0;
+    for(const sg of segs){
+      const a=Math.max(y,pos), z=Math.min(y+h,pos+sg.sh);
+      if(z>a){ const sc=sg.s.im.naturalWidth/W; x.drawImage(sg.s.im,0,(sg.sy+a-pos)*sc,sg.s.im.naturalWidth,(z-a)*sc,0,a-y,W,z-a); }
+      pos+=sg.sh;
+    }
+    outs.push(await new Promise(r=>c.toBlob(r,"image/png")));
+    c.width=c.height=0; y+=h;
+  }
+  return {outs,misses,total};
+}
+
+$("stitchBtn").onclick=async()=>{
+  const btn=$("stitchBtn"); btn.disabled=true; btn.textContent="つなげています…";
+  try{
+    const src=[...draft.images];
+    const r=await stitch(src);
+    preStitch=src; draft.images=r.outs;
+    let msg=`${src.length}枚のスクショを、重なりを取り除いて1本につなげました。`;
+    if(r.outs.length>1) msg+="（長いので保存は数枚に分けていますが、表示はつながって見えます）";
+    if(r.misses.length) msg+=`
+※ ${r.misses.map(k=>`${k}枚目と${k+1}枚目`).join("、")}は重なりが見つからなかったので、そのままつなげました。スクショの順番や、重なりが少しあるか確認してください。`;
+    $("stitchInfo").textContent=msg; $("stitchInfo").style.whiteSpace="pre-line";
+    toast("つなげました");
+  }catch(err){ toast("つなげられませんでした"); }
+  btn.disabled=false; btn.textContent="スクショを1枚につなげる"; renderImgs();
+};
+$("unstitchBtn").onclick=()=>{ if(!preStitch) return; draft.images=preStitch; preStitch=null; $("stitchInfo").textContent="元のスクショに戻しました。"; renderImgs(); };
 $("fileInput").addEventListener("change", async e=>{
   const files=[...e.target.files].sort((a,b)=>a.name.localeCompare(b.name,undefined,{numeric:true}));
   for(const f of files) draft.images.push(await shrink(f));
