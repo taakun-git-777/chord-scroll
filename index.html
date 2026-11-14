@@ -1,0 +1,449 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#16181d">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="コード譜">
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="icon-192.png">
+<title>コード譜スクロール</title>
+<style>
+:root{
+  --bg:#16181d; --panel:#20232a; --panel2:#2a2e37; --line:#353a45;
+  --text:#eceef2; --sub:#9aa1ad; --accent:#f2a93b; --danger:#e5604f;
+  --sat:env(safe-area-inset-top,0px); --sab:env(safe-area-inset-bottom,0px);
+}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--text);
+  font-family:-apple-system,BlinkMacSystemFont,"Hiragino Sans","Noto Sans JP",sans-serif}
+button,input,select{font:inherit;color:inherit}
+button{cursor:pointer;border:0;background:var(--panel2);border-radius:10px;padding:10px 14px}
+button.primary{background:var(--accent);color:#1b1406;font-weight:700}
+button.ghost{background:transparent;border:1px solid var(--line)}
+button.danger{background:transparent;border:1px solid var(--danger);color:var(--danger)}
+.hidden{display:none!important}
+
+/* ---------- 一覧 ---------- */
+#library{min-height:100%;padding:calc(var(--sat) + 16px) 16px calc(var(--sab) + 90px)}
+header.top{display:flex;align-items:center;justify-content:space-between;margin-bottom:16px}
+header.top h1{font-size:22px;margin:0;letter-spacing:.02em}
+header.top h1 span{color:var(--accent)}
+#search{width:100%;padding:12px 14px;border-radius:12px;border:1px solid var(--line);
+  background:var(--panel);margin-bottom:14px;outline:none}
+#songList{display:grid;gap:10px;grid-template-columns:repeat(auto-fill,minmax(260px,1fr))}
+.song{display:flex;gap:12px;align-items:center;background:var(--panel);border-radius:14px;
+  padding:10px;border:1px solid transparent;cursor:pointer}
+.song:active{border-color:var(--accent)}
+.song .thumb{width:56px;height:56px;border-radius:8px;background:#fff center/cover no-repeat;flex:none}
+.song .meta{flex:1;min-width:0}
+.song .title{font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.song .info{color:var(--sub);font-size:13px;margin-top:4px}
+.song .edit{background:transparent;padding:8px;color:var(--sub)}
+.empty{color:var(--sub);text-align:center;padding:60px 20px;line-height:1.9}
+.fab{position:fixed;right:20px;bottom:calc(var(--sab) + 20px);width:60px;height:60px;border-radius:50%;
+  font-size:30px;line-height:1;padding:0;box-shadow:0 6px 20px rgba(0,0,0,.4)}
+.status{font-size:12px;color:var(--sub)}
+
+/* ---------- 編集シート ---------- */
+#editor{position:fixed;inset:0;background:rgba(0,0,0,.55);display:flex;align-items:flex-end;justify-content:center;z-index:20}
+.sheet{background:var(--panel);width:100%;max-width:640px;max-height:92%;overflow:auto;
+  border-radius:18px 18px 0 0;padding:18px 18px calc(var(--sab) + 18px)}
+.sheet h2{margin:0 0 14px;font-size:18px}
+.field{margin-bottom:14px}
+.field label{display:block;font-size:13px;color:var(--sub);margin-bottom:6px}
+.field input[type=text]{width:100%;padding:11px 12px;border-radius:10px;border:1px solid var(--line);background:var(--bg);outline:none}
+.capoRow{display:flex;gap:6px;flex-wrap:wrap}
+.capoRow button{min-width:44px;padding:9px 0;border:1px solid var(--line);background:var(--bg)}
+.capoRow button.on{background:var(--accent);color:#1b1406;border-color:var(--accent);font-weight:700}
+#imgList{display:grid;gap:8px}
+.imgItem{display:flex;gap:10px;align-items:center;background:var(--bg);border-radius:10px;padding:6px}
+.imgItem img{width:70px;height:70px;object-fit:cover;object-position:top;border-radius:6px;background:#fff}
+.imgItem .n{flex:1;color:var(--sub);font-size:13px}
+.imgItem button{padding:8px 11px}
+.sheetBtns{display:flex;gap:8px;margin-top:18px}
+.sheetBtns .grow{flex:1}
+
+/* ---------- 演奏画面 ---------- */
+#player{position:fixed;inset:0;background:#fff;z-index:10}
+#scroller{position:absolute;inset:0;overflow-y:auto;-webkit-overflow-scrolling:touch;background:#fff}
+#pages{max-width:1100px;margin:0 auto;padding-bottom:60vh}
+#pages img{display:block;width:100%;height:auto}
+#capoBadge{position:fixed;top:calc(var(--sat) + 10px);right:10px;z-index:12;background:rgba(22,24,29,.88);
+  color:var(--accent);font-weight:800;padding:8px 12px;border-radius:10px;font-size:16px;pointer-events:none}
+#progress{position:fixed;left:0;top:0;height:3px;background:var(--accent);z-index:13;width:0}
+#countdown{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;z-index:14;
+  font-size:120px;font-weight:800;color:var(--accent);text-shadow:0 4px 30px rgba(0,0,0,.5);pointer-events:none}
+#controls{position:fixed;left:0;right:0;bottom:0;z-index:12;background:rgba(22,24,29,.94);
+  padding:12px 14px calc(var(--sab) + 12px);transition:transform .25s;backdrop-filter:blur(8px)}
+#controls.away{transform:translateY(110%)}
+.ctlTop{display:flex;align-items:center;gap:10px;margin-bottom:10px}
+.ctlTop .songName{flex:1;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ctlRow{display:flex;align-items:center;gap:10px}
+#playBtn{width:58px;height:58px;border-radius:50%;font-size:24px;padding:0;flex:none}
+.speedBox{flex:1;display:flex;align-items:center;gap:8px}
+.speedBox input{flex:1;accent-color:var(--accent);height:30px}
+.speedVal{min-width:44px;text-align:center;font-weight:700;color:var(--accent)}
+.step{width:42px;height:42px;padding:0;font-size:20px;flex:none}
+.ctlSub{display:flex;gap:8px;margin-top:10px;align-items:center;flex-wrap:wrap}
+.ctlSub select{background:var(--panel2);border:0;border-radius:10px;padding:9px 10px}
+.ctlSub .sp{flex:1}
+#showCtl{position:fixed;right:14px;bottom:calc(var(--sab) + 14px);z-index:11;width:50px;height:50px;border-radius:50%;
+  background:rgba(22,24,29,.75);font-size:20px;padding:0}
+#toast{position:fixed;left:50%;bottom:calc(var(--sab) + 100px);transform:translateX(-50%);background:#000c;color:#fff;
+  padding:10px 16px;border-radius:20px;font-size:14px;z-index:40;opacity:0;transition:opacity .25s;pointer-events:none}
+#toast.show{opacity:1}
+</style>
+</head>
+<body>
+
+<!-- 一覧 -->
+<section id="library">
+  <header class="top">
+    <h1>コード譜<span>スクロール</span></h1>
+    <span class="status" id="offlineStatus"></span>
+  </header>
+  <input id="search" type="search" placeholder="曲名で検索">
+  <div id="songList"></div>
+  <div id="emptyMsg" class="empty hidden">
+    まだ曲がありません。<br>右下の「＋」から、保存したコード譜の画像（スクショ）を追加してください。<br>複数枚の画像は上から順につなげて表示します。
+  </div>
+  <button class="fab primary" id="addBtn" aria-label="曲を追加">＋</button>
+</section>
+
+<!-- 編集シート -->
+<div id="editor" class="hidden">
+  <div class="sheet">
+    <h2 id="editorTitle">曲を追加</h2>
+    <div class="field">
+      <label>曲名</label>
+      <input type="text" id="fTitle" placeholder="例：曲名 / アーティスト">
+    </div>
+    <div class="field">
+      <label>カポ</label>
+      <div class="capoRow" id="fCapo"></div>
+    </div>
+    <div class="field">
+      <label>コード譜の画像（上から順に表示）</label>
+      <div id="imgList"></div>
+      <div style="margin-top:8px">
+        <button class="ghost" id="pickBtn">画像を選ぶ</button>
+        <input type="file" id="fileInput" accept="image/*" multiple class="hidden">
+      </div>
+    </div>
+    <div class="sheetBtns">
+      <button class="danger hidden" id="deleteBtn">削除</button>
+      <span class="grow"></span>
+      <button class="ghost" id="cancelBtn">キャンセル</button>
+      <button class="primary" id="saveBtn">保存</button>
+    </div>
+  </div>
+</div>
+
+<!-- 演奏画面 -->
+<section id="player" class="hidden">
+  <div id="progress"></div>
+  <div id="scroller"><div id="pages"></div></div>
+  <div id="capoBadge"></div>
+  <div id="countdown" class="hidden"></div>
+  <button id="showCtl" class="hidden" aria-label="操作パネルを表示">☰</button>
+  <div id="controls">
+    <div class="ctlTop">
+      <button class="ghost" id="backBtn">‹ 一覧</button>
+      <div class="songName" id="pName"></div>
+      <button class="ghost" id="hideCtl">隠す</button>
+    </div>
+    <div class="ctlRow">
+      <button class="primary" id="playBtn" aria-label="再生">▶</button>
+      <div class="speedBox">
+        <button class="step" id="slower" aria-label="遅く">−</button>
+        <input type="range" id="speed" min="1" max="100" step="1">
+        <button class="step" id="faster" aria-label="速く">＋</button>
+        <span class="speedVal" id="speedVal"></span>
+      </div>
+    </div>
+    <div class="ctlSub">
+      <label class="status">カポ</label>
+      <select id="pCapo"></select>
+      <label class="status">開始前</label>
+      <select id="pCount">
+        <option value="0">すぐ</option><option value="3">3秒</option><option value="5">5秒</option><option value="10">10秒</option>
+      </select>
+      <span class="sp"></span>
+      <button class="ghost" id="toTop">先頭へ</button>
+    </div>
+  </div>
+</section>
+
+<div id="toast"></div>
+
+<script>
+(() => {
+"use strict";
+
+/* ===== 保存（IndexedDB。使えない環境ではメモリのみ） ===== */
+const DB_NAME = "chordscroll", STORE = "songs";
+let db = null, memStore = new Map();
+function openDB(){
+  return new Promise(res => {
+    try{
+      const r = indexedDB.open(DB_NAME, 1);
+      r.onupgradeneeded = () => r.result.createObjectStore(STORE, {keyPath:"id"});
+      r.onsuccess = () => { db = r.result; res(); };
+      r.onerror = () => res();
+    }catch(e){ res(); }
+  });
+}
+function tx(mode){ return db.transaction(STORE, mode).objectStore(STORE); }
+function dbAll(){
+  if(!db) return Promise.resolve([...memStore.values()]);
+  return new Promise((res,rej)=>{ const r=tx("readonly").getAll(); r.onsuccess=()=>res(r.result); r.onerror=()=>rej(r.error); });
+}
+function dbPut(s){
+  if(!db){ memStore.set(s.id,s); return Promise.resolve(); }
+  return new Promise((res,rej)=>{ const r=tx("readwrite").put(s); r.onsuccess=()=>res(); r.onerror=()=>rej(r.error); });
+}
+function dbDel(id){
+  if(!db){ memStore.delete(id); return Promise.resolve(); }
+  return new Promise((res,rej)=>{ const r=tx("readwrite").delete(id); r.onsuccess=()=>res(); r.onerror=()=>rej(r.error); });
+}
+
+/* ===== 共通 ===== */
+const $ = id => document.getElementById(id);
+const DEFAULT_SPEED = 25;
+let songs = [];
+const urlCache = new Map();
+function blobURL(blob){
+  if(!urlCache.has(blob)) urlCache.set(blob, URL.createObjectURL(blob));
+  return urlCache.get(blob);
+}
+function capoLabel(c){ return c>0 ? `カポ ${c}` : "カポなし"; }
+function toast(msg){
+  const t=$("toast"); t.textContent=msg; t.classList.add("show");
+  clearTimeout(toast._t); toast._t=setTimeout(()=>t.classList.remove("show"),1600);
+}
+function esc(s){ return s.replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c])); }
+
+/* 大きすぎる画像は縮小して保存（容量対策・幅最大1600px） */
+function shrink(file){
+  return new Promise(res=>{
+    const img=new Image(), u=URL.createObjectURL(file);
+    img.onload=()=>{
+      const max=1600;
+      if(img.naturalWidth<=max){ URL.revokeObjectURL(u); return res(file); }
+      const sc=max/img.naturalWidth, c=document.createElement("canvas");
+      c.width=max; c.height=Math.round(img.naturalHeight*sc);
+      c.getContext("2d").drawImage(img,0,0,c.width,c.height);
+      URL.revokeObjectURL(u);
+      c.toBlob(b=>res(b||file),"image/jpeg",0.9);
+    };
+    img.onerror=()=>{ URL.revokeObjectURL(u); res(file); };
+    img.src=u;
+  });
+}
+
+/* ===== 一覧 ===== */
+function renderList(){
+  const q=$("search").value.trim().toLowerCase();
+  const list=songs.filter(s=>s.title.toLowerCase().includes(q)).sort((a,b)=>(b.played||b.created)-(a.played||a.created));
+  $("emptyMsg").classList.toggle("hidden", songs.length>0);
+  $("songList").innerHTML = list.map(s=>`
+    <div class="song" data-id="${s.id}">
+      <div class="thumb" style="background-image:url('${s.images[0]?blobURL(s.images[0]):""}')"></div>
+      <div class="meta">
+        <div class="title">${esc(s.title)}</div>
+        <div class="info">${capoLabel(s.capo)}・画像${s.images.length}枚・速度${s.speed}</div>
+      </div>
+      <button class="edit" data-edit="${s.id}" aria-label="編集">✎</button>
+    </div>`).join("");
+}
+$("search").addEventListener("input", renderList);
+$("songList").addEventListener("click", e=>{
+  const ed=e.target.closest("[data-edit]");
+  if(ed){ e.stopPropagation(); openEditor(songs.find(s=>s.id===ed.dataset.edit)); return; }
+  const card=e.target.closest(".song");
+  if(card) openPlayer(songs.find(s=>s.id===card.dataset.id));
+});
+
+/* ===== 編集 ===== */
+let draft=null;
+function buildCapoButtons(){
+  $("fCapo").innerHTML=Array.from({length:13},(_,i)=>`<button type="button" data-capo="${i}">${i===0?"なし":i}</button>`).join("");
+}
+function paintCapo(){ [...$("fCapo").children].forEach(b=>b.classList.toggle("on", +b.dataset.capo===draft.capo)); }
+$("fCapo").addEventListener("click",e=>{ const b=e.target.closest("[data-capo]"); if(!b) return; draft.capo=+b.dataset.capo; paintCapo(); });
+
+function openEditor(song){
+  draft = song ? {...song, images:[...song.images]} :
+    {id:"s"+Date.now()+Math.random().toString(36).slice(2,6), title:"", capo:0, speed:DEFAULT_SPEED, images:[], created:Date.now()};
+  $("editorTitle").textContent = song ? "曲を編集" : "曲を追加";
+  $("fTitle").value=draft.title;
+  $("deleteBtn").classList.toggle("hidden", !song);
+  paintCapo(); renderImgs();
+  $("editor").classList.remove("hidden");
+}
+function closeEditor(){ $("editor").classList.add("hidden"); draft=null; $("fileInput").value=""; }
+function renderImgs(){
+  $("imgList").innerHTML = draft.images.map((b,i)=>`
+    <div class="imgItem">
+      <img src="${blobURL(b)}" alt="">
+      <span class="n">${i+1}枚目</span>
+      <button data-up="${i}" ${i===0?"disabled":""} aria-label="上へ">↑</button>
+      <button data-down="${i}" ${i===draft.images.length-1?"disabled":""} aria-label="下へ">↓</button>
+      <button data-rm="${i}" aria-label="外す">✕</button>
+    </div>`).join("") || `<div class="status">画像が選ばれていません</div>`;
+}
+$("imgList").addEventListener("click",e=>{
+  const b=e.target.closest("button"); if(!b) return;
+  const im=draft.images;
+  if(b.dataset.up){ const i=+b.dataset.up; [im[i-1],im[i]]=[im[i],im[i-1]]; }
+  else if(b.dataset.down){ const i=+b.dataset.down; [im[i+1],im[i]]=[im[i],im[i+1]]; }
+  else if(b.dataset.rm){ im.splice(+b.dataset.rm,1); }
+  renderImgs();
+});
+$("pickBtn").onclick=()=>$("fileInput").click();
+$("fileInput").addEventListener("change", async e=>{
+  const files=[...e.target.files].sort((a,b)=>a.name.localeCompare(b.name,undefined,{numeric:true}));
+  for(const f of files) draft.images.push(await shrink(f));
+  if(!$("fTitle").value && files[0]) $("fTitle").value=files[0].name.replace(/\.[^.]+$/,"");
+  e.target.value=""; renderImgs();
+});
+$("cancelBtn").onclick=closeEditor;
+$("editor").addEventListener("click",e=>{ if(e.target.id==="editor") closeEditor(); });
+$("saveBtn").onclick=async()=>{
+  draft.title=$("fTitle").value.trim()||"無題";
+  if(!draft.images.length){ toast("画像を1枚以上選んでください"); return; }
+  try{ await dbPut(draft); }catch(err){ toast("保存に失敗しました（容量不足の可能性）"); return; }
+  const i=songs.findIndex(s=>s.id===draft.id);
+  if(i>=0) songs[i]=draft; else songs.push(draft);
+  closeEditor(); renderList(); toast("保存しました");
+};
+$("deleteBtn").onclick=async()=>{
+  const b=$("deleteBtn");
+  if(!b.dataset.confirm){ b.dataset.confirm="1"; b.textContent="本当に削除"; setTimeout(()=>{delete b.dataset.confirm;b.textContent="削除";},2500); return; }
+  delete b.dataset.confirm; b.textContent="削除";
+  await dbDel(draft.id); songs=songs.filter(s=>s.id!==draft.id);
+  closeEditor(); renderList(); toast("削除しました");
+};
+$("addBtn").onclick=()=>openEditor(null);
+
+/* ===== 演奏画面・自動スクロール ===== */
+let cur=null, playing=false, rafId=0, lastT=0, acc=0, wakeLock=null, hideTimer=0, cdTimer=0;
+const sc=$("scroller");
+
+// 速度1〜100 → 1秒あたりの移動量（画面高さに対する割合で、端末差を吸収）
+function pxPerSec(v){ return sc.clientHeight * (0.004 + Math.pow(v/100,1.6)*0.25); }
+
+function openPlayer(song){
+  cur=song;
+  $("pages").innerHTML=song.images.map(b=>`<img src="${blobURL(b)}" alt="">`).join("");
+  $("pName").textContent=song.title;
+  $("speed").value=song.speed||DEFAULT_SPEED; showSpeed();
+  $("pCapo").value=song.capo||0; showCapo();
+  $("player").classList.remove("hidden"); $("library").classList.add("hidden");
+  sc.scrollTop=0; showControls();
+  song.played=Date.now(); dbPut(song).catch(()=>{});
+}
+function closePlayer(){
+  pause(); $("player").classList.add("hidden"); $("library").classList.remove("hidden");
+  renderList();
+}
+function showCapo(){ $("capoBadge").textContent=capoLabel(+$("pCapo").value); }
+function showSpeed(){ $("speedVal").textContent=$("speed").value; }
+function saveSongSettings(){
+  if(!cur) return;
+  cur.speed=+$("speed").value; cur.capo=+$("pCapo").value;
+  clearTimeout(saveSongSettings._t);
+  saveSongSettings._t=setTimeout(()=>dbPut(cur).catch(()=>{}),400);
+}
+
+function tick(t){
+  if(!playing) return;
+  const dt=Math.min(0.1,(t-lastT)/1000); lastT=t;
+  acc+=pxPerSec(+$("speed").value)*dt;
+  if(acc>=1){ const step=Math.floor(acc); acc-=step; sc.scrollTop+=step; }
+  if(sc.scrollTop+sc.clientHeight>=sc.scrollHeight-2){ pause(); toast("最後まで来ました"); return; }
+  rafId=requestAnimationFrame(tick);
+}
+async function lockScreen(){
+  try{ if("wakeLock" in navigator) wakeLock=await navigator.wakeLock.request("screen"); }catch(e){}
+}
+function releaseScreen(){ try{ wakeLock&&wakeLock.release(); }catch(e){} wakeLock=null; }
+
+function play(){
+  if(playing) return;
+  const n=+$("pCount").value;
+  if(n>0 && !cdTimer){
+    let left=n; const cd=$("countdown"); cd.textContent=left; cd.classList.remove("hidden");
+    $("playBtn").textContent="⏸";
+    cdTimer=setInterval(()=>{
+      left--; if(left>0){ cd.textContent=left; return; }
+      clearInterval(cdTimer); cdTimer=0; cd.classList.add("hidden"); startScroll();
+    },1000);
+    lockScreen(); hideControlsSoon(); return;
+  }
+  startScroll();
+}
+function startScroll(){
+  playing=true; acc=0; lastT=performance.now();
+  $("playBtn").textContent="⏸"; lockScreen();
+  rafId=requestAnimationFrame(tick); hideControlsSoon();
+}
+function pause(){
+  playing=false; cancelAnimationFrame(rafId);
+  if(cdTimer){ clearInterval(cdTimer); cdTimer=0; $("countdown").classList.add("hidden"); }
+  $("playBtn").textContent="▶"; releaseScreen();
+}
+function toggle(){ (playing||cdTimer) ? pause() : play(); }
+
+function showControls(){ $("controls").classList.remove("away"); $("showCtl").classList.add("hidden"); clearTimeout(hideTimer); }
+function hideControls(){ $("controls").classList.add("away"); $("showCtl").classList.remove("hidden"); }
+function hideControlsSoon(){ clearTimeout(hideTimer); hideTimer=setTimeout(()=>{ if(playing||cdTimer) hideControls(); },2500); }
+
+$("playBtn").onclick=toggle;
+$("backBtn").onclick=closePlayer;
+$("hideCtl").onclick=hideControls;
+$("showCtl").onclick=showControls;
+$("toTop").onclick=()=>{ sc.scrollTop=0; };
+$("speed").addEventListener("input",()=>{ showSpeed(); saveSongSettings(); showControls(); hideControlsSoon(); });
+const nudge=d=>{ const s=$("speed"); s.value=Math.max(1,Math.min(100,+s.value+d)); showSpeed(); saveSongSettings(); showControls(); hideControlsSoon(); };
+$("slower").onclick=()=>nudge(-1);
+$("faster").onclick=()=>nudge(1);
+$("pCapo").innerHTML=Array.from({length:13},(_,i)=>`<option value="${i}">${i===0?"なし":i+"フレット"}</option>`).join("");
+$("pCapo").addEventListener("change",()=>{ showCapo(); saveSongSettings(); });
+try{ $("pCount").value=localStorage.getItem("cs_count")||"3"; }catch(e){ $("pCount").value="3"; }
+$("pCount").addEventListener("change",()=>{ try{ localStorage.setItem("cs_count",$("pCount").value); }catch(e){} });
+
+// 譜面をタップ：再生/一時停止（指でスクロールした時は反応しない）
+let touchY=0, moved=false;
+sc.addEventListener("pointerdown",e=>{ touchY=e.clientY; moved=false; });
+sc.addEventListener("pointermove",e=>{ if(Math.abs(e.clientY-touchY)>10) moved=true; });
+sc.addEventListener("pointerup",()=>{ if(!moved){ toggle(); if(!playing&&!cdTimer) showControls(); } });
+
+// キーボード（Bluetoothペダル等）：スペース=再生/停止、↑↓=速度
+document.addEventListener("keydown",e=>{
+  if($("player").classList.contains("hidden")) return;
+  if(e.code==="Space"||e.key==="Enter"||e.key==="PageDown"){ e.preventDefault(); toggle(); }
+  else if(e.key==="ArrowUp"){ e.preventDefault(); nudge(1); }
+  else if(e.key==="ArrowDown"){ e.preventDefault(); nudge(-1); }
+});
+document.addEventListener("visibilitychange",()=>{ if(document.visibilityState==="visible"&&playing) lockScreen(); });
+
+/* ===== オフライン対応 ===== */
+function paintOnline(){ $("offlineStatus").textContent = navigator.onLine ? "" : "オフライン"; }
+addEventListener("online",paintOnline); addEventListener("offline",paintOnline);
+if("serviceWorker" in navigator && location.protocol==="https:"){
+  try{ navigator.serviceWorker.register("sw.js").catch(()=>{}); }catch(e){}
+}
+try{ navigator.storage && navigator.storage.persist && navigator.storage.persist(); }catch(e){}
+
+/* ===== 起動 ===== */
+buildCapoButtons(); paintOnline();
+openDB().then(dbAll).then(list=>{ songs=list; renderList(); }).catch(()=>{ songs=[]; renderList(); });
+})();
+</script>
+</body>
+</html>
