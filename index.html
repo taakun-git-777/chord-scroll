@@ -32,6 +32,9 @@ button.danger{background:transparent;border:1px solid var(--danger);color:var(--
 header.top{display:flex;align-items:center;justify-content:space-between;margin-bottom:16px}
 header.top h1{font-size:22px;margin:0;letter-spacing:.02em}
 header.top h1 span{color:var(--accent)}
+header.top h1{white-space:nowrap}
+header.top button{white-space:nowrap;padding:8px 12px}
+@media (max-width:480px){ header.top h1{font-size:17px} header.top button{padding:8px 9px;font-size:14px} }
 #search{width:100%;padding:12px 14px;border-radius:12px;border:1px solid var(--line);
   background:var(--panel);margin-bottom:14px;outline:none}
 #songList{display:grid;gap:10px;grid-template-columns:repeat(auto-fill,minmax(260px,1fr))}
@@ -114,10 +117,12 @@ header.top h1 span{color:var(--accent)}
     <h1>コード譜<span>スクロール</span></h1>
     <span style="display:flex;gap:8px;align-items:center">
       <span class="status" id="offlineStatus"></span>
+      <button class="primary" id="syncBtn">⟳ 同期</button>
       <button class="ghost" id="backupBtn">バックアップ</button>
     </span>
   </header>
   <div id="storageWarn" class="warn hidden">この画面では曲を保存できません。アプリを閉じると消えてしまいます。プライベートブラウズを使っていないか確認し、ホーム画面のアイコンから開いてください。</div>
+  <div id="syncStatus" class="status" style="margin:-6px 0 12px"></div>
   <input id="search" type="search" placeholder="曲名で検索">
   <div id="songList"></div>
   <div id="emptyMsg" class="empty hidden">
@@ -195,6 +200,24 @@ header.top h1 span{color:var(--accent)}
   </div>
 </section>
 
+<div id="syncSheet" class="hidden" style="position:fixed;inset:0;background:rgba(0,0,0,.55);display:flex;align-items:flex-end;justify-content:center;z-index:26">
+  <div class="sheet">
+    <h2>同期の設定</h2>
+    <p style="color:var(--sub);font-size:14px;line-height:1.7;margin:0 0 14px">GitHubの非公開リポジトリ「chord-data」を使って、iPadやパソコンの間で曲をそろえます。GitHubで作った「トークン」をここに貼り付けてください。設定は端末ごとに1回だけです。</p>
+    <div class="field">
+      <label>トークン（github_pat_ で始まる文字列）</label>
+      <input type="text" id="tokenInput" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="github_pat_...">
+    </div>
+    <p id="syncSetInfo" style="color:var(--sub);font-size:14px;line-height:1.7;margin:0 0 6px;white-space:pre-line"></p>
+    <div class="sheetBtns">
+      <button class="danger hidden" id="tokenClear">設定を解除</button>
+      <span class="grow"></span>
+      <button class="ghost" id="syncClose">閉じる</button>
+      <button class="primary" id="tokenSave">保存して同期</button>
+    </div>
+  </div>
+</div>
+
 <div id="backupSheet" class="hidden" style="position:fixed;inset:0;background:rgba(0,0,0,.55);display:flex;align-items:flex-end;justify-content:center;z-index:25">
   <div class="sheet">
     <h2>バックアップ</h2>
@@ -203,7 +226,7 @@ header.top h1 span{color:var(--accent)}
     <button class="ghost big" id="importBtn">バックアップを読み込む</button>
     <input type="file" id="importInput" accept=".json,application/json" class="hidden">
     <p id="backupInfo" style="margin-top:6px"></p>
-    <div class="sheetBtns"><span class="grow"></span><button class="ghost" id="backupClose">閉じる</button></div>
+    <div class="sheetBtns"><button class="ghost" id="openSyncSet">同期の設定</button><span class="grow"></span><button class="ghost" id="backupClose">閉じる</button></div>
   </div>
 </div>
 
@@ -256,7 +279,7 @@ function dbDel(id){
 /* ===== 共通 ===== */
 const $ = id => document.getElementById(id);
 const DEFAULT_SPEED = 25;
-let songs = [];
+let songs = [], tombs = [];
 const urlCache = new Map();
 function blobURL(blob){
   if(!urlCache.has(blob)) urlCache.set(blob, URL.createObjectURL(blob));
@@ -459,6 +482,7 @@ $("editor").addEventListener("click",e=>{ if(e.target.id==="editor") closeEditor
 $("saveBtn").onclick=async()=>{
   draft.title=$("fTitle").value.trim()||"無題";
   if(!draft.images.length){ toast("画像を1枚以上選んでください"); return; }
+  draft.updated=Date.now(); delete draft.hashes;
   try{ await dbPut(draft); }catch(err){ toast("保存に失敗しました（容量不足の可能性）"); return; }
   const i=songs.findIndex(s=>s.id===draft.id);
   if(i>=0) songs[i]=draft; else songs.push(draft);
@@ -468,7 +492,8 @@ $("deleteBtn").onclick=async()=>{
   const b=$("deleteBtn");
   if(!b.dataset.confirm){ b.dataset.confirm="1"; b.textContent="本当に削除"; setTimeout(()=>{delete b.dataset.confirm;b.textContent="削除";},2500); return; }
   delete b.dataset.confirm; b.textContent="削除";
-  await dbDel(draft.id); songs=songs.filter(s=>s.id!==draft.id);
+  const tomb={id:draft.id, deleted:true, updated:Date.now(), images:[]};
+  await dbPut(tomb); tombs.push(tomb); songs=songs.filter(s=>s.id!==draft.id);
   closeEditor(); renderList(); toast("削除しました");
 };
 $("addBtn").onclick=()=>openEditor(null);
@@ -498,7 +523,7 @@ function showCapo(){ $("capoBadge").textContent=capoLabel(+$("pCapo").value); }
 function showSpeed(){ $("speedVal").textContent=$("speed").value; }
 function saveSongSettings(){
   if(!cur) return;
-  cur.speed=+$("speed").value; cur.capo=+$("pCapo").value;
+  cur.speed=+$("speed").value; cur.capo=+$("pCapo").value; cur.updated=Date.now();
   clearTimeout(saveSongSettings._t);
   saveSongSettings._t=setTimeout(()=>dbPut(cur).catch(()=>{}),400);
 }
@@ -565,7 +590,7 @@ $("renameForm").addEventListener("submit",async e=>{
   e.preventDefault();
   const t=$("renameInput").value.trim();
   if(!t){ toast("曲名を入れてください"); return; }
-  cur.title=t; $("pName").textContent=t;
+  cur.title=t; cur.updated=Date.now(); $("pName").textContent=t;
   try{ await dbPut(cur); toast("曲名を変更しました"); }catch(err){ toast("保存に失敗しました"); }
   $("renameBox").classList.add("hidden");
 });
@@ -637,6 +662,167 @@ $("importInput").addEventListener("change",async e=>{
   }catch(err){ $("backupInfo").textContent="このファイルは読み込めませんでした。"; }
 });
 
+/* ===== 同期（GitHubの非公開リポジトリ chord-data 経由） ===== */
+const GH = window.__GH_API || "https://api.github.com", SYNC_REPO="chord-data";
+function getCfg(){ try{ return JSON.parse(localStorage.getItem("cs_sync")||"null"); }catch(e){ return null; } }
+function setCfg(c){ try{ c ? localStorage.setItem("cs_sync",JSON.stringify(c)) : localStorage.removeItem("cs_sync"); }catch(e){} }
+function paintSync(msg){
+  const c=getCfg();
+  if(msg!==undefined){ $("syncStatus").textContent=msg; return; }
+  $("syncStatus").textContent = c&&c.last ? `最後の同期：${new Date(c.last).toLocaleString("ja-JP",{month:"numeric",day:"numeric",hour:"2-digit",minute:"2-digit"})}` : "";
+}
+class SyncErr extends Error{ constructor(code,msg){ super(msg); this.code=code; } }
+async function gh(cfg,path,opt={}){
+  const r=await fetch(GH+path,{cache:"no-store",...opt,headers:{Authorization:`Bearer ${cfg.token}`,"X-GitHub-Api-Version":"2022-11-28",Accept:"application/vnd.github+json",...(opt.headers||{})}});
+  return r;
+}
+const b64FromBytes=u8=>{ let s=""; for(let i=0;i<u8.length;i+=0x8000) s+=String.fromCharCode.apply(null,u8.subarray(i,i+0x8000)); return btoa(s); };
+const bytesFromB64=b=>{ const s=atob(b.replace(/\s/g,"")), u=new Uint8Array(s.length); for(let i=0;i<s.length;i++) u[i]=s.charCodeAt(i); return u; };
+async function sha1(blob){ const h=await crypto.subtle.digest("SHA-1",await blob.arrayBuffer()); return [...new Uint8Array(h)].map(x=>x.toString(16).padStart(2,"0")).join(""); }
+const hashedNow=new Set();
+async function ensureHashes(s){
+  if(Array.isArray(s.hashes) && s.hashes.length===s.images.length) return s.hashes;
+  s.hashes=[]; for(const b of s.images) s.hashes.push(await sha1(b));
+  hashedNow.add(s);
+  return s.hashes;
+}
+async function readIndex(cfg){
+  const r=await gh(cfg,`/repos/${cfg.owner}/${SYNC_REPO}/contents/index.json`);
+  if(r.status===404) return {data:{version:1,songs:{}}, sha:null};
+  if(!r.ok) throw new SyncErr(r.status,"index");
+  const j=await r.json();
+  return {data:JSON.parse(new TextDecoder().decode(bytesFromB64(j.content))), sha:j.sha};
+}
+async function putFile(cfg,path,b64,sha,message){
+  const body={message,content:b64}; if(sha) body.sha=sha;
+  return gh(cfg,`/repos/${cfg.owner}/${SYNC_REPO}/contents/${path}`,{method:"PUT",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
+}
+const meta=s=>s.deleted ? {deleted:true,updated:s.updated||0}
+  : {title:s.title,capo:s.capo||0,speed:s.speed||DEFAULT_SPEED,created:s.created||0,updated:s.updated||s.created||0,hashes:s.hashes,types:s.images.map(b=>b.type||"image/png")};
+
+async function connectCheck(cfg){
+  const u=await gh(cfg,"/user");
+  if(u.status===401) throw new SyncErr(401,"トークンが正しくないか、期限が切れています。");
+  if(!u.ok) throw new SyncErr(u.status,"GitHubにつながりませんでした。");
+  cfg.owner=(await u.json()).login;
+  const r=await gh(cfg,`/repos/${cfg.owner}/${SYNC_REPO}`);
+  if(r.status===404) throw new SyncErr(404,`GitHubに「${SYNC_REPO}」というリポジトリが見つからないか、トークンにその権限がありません。`);
+  if(!r.ok) throw new SyncErr(r.status,"GitHubにつながりませんでした。");
+  const repo=await r.json();
+  if(!repo.private) throw new SyncErr(0,`「${SYNC_REPO}」が公開（Public）になっています。曲の画像が誰でも見られてしまうので、非公開（Private）にしてから同期してください。`);
+}
+
+let syncing=false;
+async function runSync(attempt=0){
+  const cfg=getCfg();
+  if(!cfg||!cfg.token){ openSyncSet(); return; }
+  if(!navigator.onLine){ toast("オフラインなので同期できません"); return; }
+  if(syncing) return; syncing=true; $("syncBtn").disabled=true;
+  let up=0, down=0, del=0;
+  try{
+    paintSync("同期中…");
+    if(!cfg.owner) { await connectCheck(cfg); setCfg(cfg); }
+    const idx=await readIndex(cfg), R=idx.data.songs||{};
+    const L=new Map(); for(const s of [...songs,...tombs]) L.set(s.id,s);
+    const remoteHashes=new Set(); for(const m of Object.values(R)) (m.hashes||[]).forEach(h=>remoteHashes.add(h));
+    const localBlobs=new Map();
+    for(const s of songs){ await ensureHashes(s); s.hashes.forEach((h,i)=>localBlobs.set(h,s.images[i])); }
+    let changed=false;
+    const ids=new Set([...L.keys(),...Object.keys(R)]);
+    let n=0;
+    for(const id of ids){
+      n++; paintSync(`同期中… ${n}/${ids.size}`);
+      const l=L.get(id), r=R[id];
+      const lu=l ? (l.updated||l.created||0) : -1, ru=r ? (r.updated||0) : -1;
+      if(lu>ru){
+        // この端末のほうが新しい → GitHubへ
+        if(!l.deleted){
+          for(let i=0;i<l.images.length;i++){
+            const h=l.hashes[i]; if(remoteHashes.has(h)) continue;
+            const res=await putFile(cfg,`img/${h}`, b64FromBytes(new Uint8Array(await l.images[i].arrayBuffer())), null, `画像 ${l.title}`);
+            if(!res.ok && res.status!==422) throw new SyncErr(res.status,"画像を送れませんでした。");
+            remoteHashes.add(h);
+          }
+          up++;
+        }else if(r && !r.deleted){ del++; }
+        if(!(l.deleted && !r)){ R[id]=meta(l); changed=true; }
+      }else if(ru>lu){
+        // GitHubのほうが新しい → この端末へ
+        if(r.deleted){
+          if(l && !l.deleted){
+            const tomb={id,deleted:true,updated:r.updated,images:[]};
+            await dbPut(tomb); tombs.push(tomb); songs=songs.filter(s=>s.id!==id); del++;
+          }
+          continue;
+        }
+        const imgs=[];
+        for(let i=0;i<r.hashes.length;i++){
+          const h=r.hashes[i];
+          let b=localBlobs.get(h);
+          if(!b){
+            const res=await gh(cfg,`/repos/${cfg.owner}/${SYNC_REPO}/contents/img/${h}`,{headers:{Accept:"application/vnd.github.raw"}});
+            if(!res.ok) throw new SyncErr(res.status,"画像を受け取れませんでした。");
+            b=new Blob([await res.arrayBuffer()],{type:(r.types&&r.types[i])||"image/png"});
+            localBlobs.set(h,b);
+          }
+          imgs.push(b);
+        }
+        const song={id,title:r.title,capo:r.capo,speed:r.speed,created:r.created,updated:r.updated,hashes:[...r.hashes],images:imgs,played:l&&l.played};
+        await dbPut(song);
+        tombs=tombs.filter(t=>t.id!==id);
+        const i=songs.findIndex(s=>s.id===id); if(i>=0) songs[i]=song; else songs.push(song);
+        down++;
+      }
+    }
+    if(changed){
+      const b64=b64FromBytes(new TextEncoder().encode(JSON.stringify({version:1,songs:R})));
+      const res=await putFile(cfg,"index.json",b64,idx.sha,"曲リストを更新");
+      if(res.status===409||res.status===422){
+        if(attempt<2){ syncing=false; $("syncBtn").disabled=false; return runSync(attempt+1); }
+        throw new SyncErr(res.status,"ほかの端末と同時に同期したようです。もう一度押してください。");
+      }
+      if(!res.ok) throw new SyncErr(res.status,"曲リストを保存できませんでした。");
+    }
+    for(const s of hashedNow) if(songs.includes(s)) dbPut(s).catch(()=>{});   // 計算した画像の目印も保存
+    hashedNow.clear();
+    cfg.last=Date.now(); setCfg(cfg);
+    renderList(); paintSync();
+    const parts=[]; if(up) parts.push(`送信 ${up}曲`); if(down) parts.push(`受信 ${down}曲`); if(del) parts.push(`削除 ${del}曲`);
+    toast(parts.length ? `同期しました（${parts.join("・")}）` : "同期しました（変更なし）");
+  }catch(err){
+    console.error(err);
+    renderList();
+    const msg = err.code===401 ? "トークンが正しくないか、期限が切れています。同期の設定から貼り直してください。"
+      : err.code===403 ? "トークンに書き込みの権限がないようです（Contents を Read and write にしてください）。"
+      : (err instanceof SyncErr && err.message) ? err.message : "同期できませんでした。ネットの状態を確認して、もう一度押してください。";
+    paintSync("⚠ "+msg); toast("同期できませんでした");
+    if(err.code===401){ openSyncSet(); $("syncSetInfo").textContent=msg; }
+  }finally{ syncing=false; $("syncBtn").disabled=false; }
+}
+function openSyncSet(){
+  const c=getCfg();
+  $("tokenInput").value=c&&c.token?c.token:"";
+  $("tokenClear").classList.toggle("hidden",!c);
+  $("syncSetInfo").textContent = c&&c.owner ? `GitHubアカウント：${c.owner}` : "";
+  $("backupSheet").classList.add("hidden");
+  $("syncSheet").classList.remove("hidden");
+}
+$("syncBtn").onclick=()=>runSync();
+$("openSyncSet").onclick=openSyncSet;
+$("syncClose").onclick=()=>$("syncSheet").classList.add("hidden");
+$("syncSheet").addEventListener("click",e=>{ if(e.target.id==="syncSheet") $("syncSheet").classList.add("hidden"); });
+$("tokenClear").onclick=()=>{ setCfg(null); $("syncSheet").classList.add("hidden"); paintSync(); toast("同期の設定を解除しました"); };
+$("tokenSave").onclick=async()=>{
+  const token=$("tokenInput").value.trim();
+  if(!token){ $("syncSetInfo").textContent="トークンを貼り付けてください。"; return; }
+  if(!navigator.onLine){ $("syncSetInfo").textContent="ネットにつながっているときに設定してください。"; return; }
+  const cfg={token}; $("tokenSave").disabled=true; $("syncSetInfo").textContent="確認中…";
+  try{ await connectCheck(cfg); }
+  catch(err){ $("syncSetInfo").textContent=err.message||"確認できませんでした。"; $("tokenSave").disabled=false; return; }
+  $("tokenSave").disabled=false;
+  setCfg(cfg); $("syncSheet").classList.add("hidden"); runSync();
+};
+
 /* ===== オフライン対応 ===== */
 function paintOnline(){ $("offlineStatus").textContent = navigator.onLine ? "" : "オフライン"; }
 addEventListener("online",paintOnline); addEventListener("offline",paintOnline);
@@ -647,7 +833,7 @@ try{ navigator.storage && navigator.storage.persist && navigator.storage.persist
 
 /* ===== 起動 ===== */
 buildCapoButtons(); paintOnline();
-openDB().then(()=>{ if(!db) $("storageWarn").classList.remove("hidden"); }).then(dbAll).then(list=>{ songs=list; renderList(); }).catch(()=>{ songs=[]; renderList(); });
+openDB().then(()=>{ if(!db) $("storageWarn").classList.remove("hidden"); }).then(dbAll).then(list=>{ songs=list.filter(s=>!s.deleted); tombs=list.filter(s=>s.deleted); renderList(); paintSync(); }).catch(()=>{ songs=[]; renderList(); });
 })();
 </script>
 </body>
