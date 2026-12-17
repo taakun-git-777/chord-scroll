@@ -1,5 +1,5 @@
 // オフライン用：ネットがあれば最新版を取得し、なければ保存しておいた版で動く
-const CACHE = "chordscroll-v6";
+const CACHE = "chordscroll-v7";
 const FILES = ["./", "./index.html", "./manifest.json", "./icon-192.png", "./icon-512.png"];
 
 self.addEventListener("install", e => {
