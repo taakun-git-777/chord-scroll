@@ -225,7 +225,7 @@ header.top button{white-space:nowrap;padding:8px 12px}
           <option value="off">なし</option><option value="root">ルート</option><option value="r5">ルート＋5度</option><option value="oct">オクターブ</option>
         </select>
         <input type="text" id="prog" placeholder="コード進行（1小節ずつ）例：C G Am F" autocomplete="off" autocapitalize="off" spellcheck="false"></div>
-      <div class="r"><span class="lb">音量</span><input type="range" id="rhyVol" min="0" max="100" style="flex:1;accent-color:var(--accent)">
+      <div class="r"><span class="lb">音量</span><input type="range" id="rhyVol" min="0" max="150" style="flex:1;accent-color:var(--accent)"><span class="speedVal" id="volVal" style="min-width:40px"></span>
         <span class="status" id="bassNow"></span></div>
     </div>
   </div>
@@ -657,18 +657,25 @@ let actx=null, master=null, noiseBuf=null;
 // 出力：音をそろえて持ち上げ（コンプレッサー）→ 大きく → 割れないように上限をかける（リミッター）
 function buildOut(c){
   const m=c.createGain();
-  const comp=c.createDynamicsCompressor(); comp.threshold.value=-24; comp.knee.value=8; comp.ratio.value=5; comp.attack.value=0.001; comp.release.value=0.09;
-  const up=c.createGain(); up.gain.value=3.2;
+  // スピーカーで鳴らない低すぎる音を削り、耳に届きやすい3kHzあたりを強める
+  const hp=c.createBiquadFilter(); hp.type="highpass"; hp.frequency.value=70; hp.Q.value=0.7;
+  const pk=c.createBiquadFilter(); pk.type="peaking"; pk.frequency.value=3000; pk.Q.value=0.8; pk.gain.value=6;
+  const comp=c.createDynamicsCompressor(); comp.threshold.value=-36; comp.knee.value=6; comp.ratio.value=10; comp.attack.value=0.001; comp.release.value=0.15;
+  const up=c.createGain(); up.gain.value=8.0;
   const lim=c.createDynamicsCompressor(); lim.threshold.value=-1.5; lim.knee.value=0; lim.ratio.value=20; lim.attack.value=0; lim.release.value=0.05;
   // 最後に、はみ出した山だけをなめらかに丸める（バリッと割れないように）
   const sh=c.createWaveShaper(), N=2048, cv=new Float32Array(N);
   for(let i=0;i<N;i++){ const x=(i/(N-1))*2-1, a=Math.abs(x)*2; cv[i]=Math.sign(x)*(a<0.8? a : 0.8+0.17*Math.tanh((a-0.8)/0.17)); }
   sh.curve=cv; sh.oversample="none";
   const pre=c.createGain(); pre.gain.value=0.5;   // 波形の範囲（±2）に合わせる
-  m.connect(comp); comp.connect(up); up.connect(lim); lim.connect(pre); pre.connect(sh); sh.connect(c.destination);
+  const drive=c.createGain(); drive.gain.value=1;   // 音量100超えのブースト
+  m.connect(hp); hp.connect(pk); pk.connect(comp); comp.connect(up); up.connect(lim); lim.connect(drive); drive.connect(pre); pre.connect(sh); sh.connect(c.destination);
+  m.drive=drive;
   return m;
 }
-const volGain=v=>Math.pow(v/100,1.2)*2.2;
+const volGain=v=>Math.pow(Math.min(v,100)/100,1.2)*2.2;
+const driveGain=v=>v<=100 ? 1 : 1+(v-100)/50*3;   // 100を超えると最後の丸め（ソフトクリップ）を強くかけて、さらに大きく
+function applyVol(){ if(!actx) return; const v=+$("rhyVol").value; master.gain.value=volGain(v); master.drive.gain.value=driveGain(v); }
 function audio(){
   if(!actx){
     const C=window.AudioContext||window.webkitAudioContext; actx=new C();
@@ -677,7 +684,7 @@ function audio(){
   }
   try{ if(navigator.audioSession) navigator.audioSession.type="playback"; }catch(e){}   // iPhoneのマナーモードでも鳴らす
   if(actx.state!=="running") actx.resume();
-  master.gain.value=volGain(+$("rhyVol").value);
+  applyVol();
   return actx;
 }
 function env(t,v,dur,attack=0.001){ const g=actx.createGain(); g.gain.setValueAtTime(0.0001,t); g.gain.linearRampToValueAtTime(v,t+attack); g.gain.exponentialRampToValueAtTime(0.0001,t+dur); return g; }
@@ -685,7 +692,7 @@ function osc(type,f,t,dur,dest,f2){ const o=actx.createOscillator(); o.type=type
 function noise(t,dur,dest){ const s=actx.createBufferSource(); s.buffer=noiseBuf; s.connect(dest); s.start(t,Math.random()*0.5); s.stop(t+dur+0.02); }
 function filt(type,f,q,dest){ const b=actx.createBiquadFilter(); b.type=type; b.frequency.value=f; if(q) b.Q.value=q; b.connect(dest); return b; }
 const INST={
-  rim(t,v){ const g=env(t,v*1.4,0.07); g.connect(master); const bp=filt("bandpass",1700,3,g); osc("triangle",1750,t,0.06,bp); osc("square",820,t,0.05,bp);
+  rim(t,v){ const g=env(t,v*1.4,0.1); g.connect(master); const bp=filt("bandpass",1700,3,g); osc("triangle",1750,t,0.06,bp); osc("square",820,t,0.05,bp);
             const g2=env(t,v*0.3,0.015); g2.connect(master); noise(t,0.015,filt("highpass",3000,0,g2)); },
   cowbell(t,v){ const g=env(t,v*0.55,0.35); g.connect(master); const bp=filt("bandpass",900,1.4,g); osc("square",540,t,0.35,bp); osc("square",800,t,0.35,bp); },
   wood(t,v){ const g=env(t,v*1.0,0.1); g.connect(master); osc("sine",v>0.8?1250:1000,t,0.1,filt("bandpass",1100,2,g),v>0.8?1000:800); },
@@ -822,7 +829,9 @@ $("rhyPat").addEventListener("change",()=>{ drawDots(); paintRhyPanel(); rhy.ste
 $("rhySnd").addEventListener("change",()=>{ saveRhythm(); if(!rhy.on){ audio(); (INST[$("rhySnd").value])(actx.currentTime+0.02,1); } });
 $("bassMode").addEventListener("change",()=>{ paintRhyPanel(); saveRhythm(); });
 $("prog").addEventListener("input",saveRhythm);
-$("rhyVol").addEventListener("input",()=>{ if(actx) master.gain.value=volGain(+$("rhyVol").value); try{ localStorage.setItem("cs_vol",$("rhyVol").value); }catch(e){} });
+const paintVol=()=>{ const v=+$("rhyVol").value; $("volVal").textContent=v; $("volVal").style.color=v>100?"#ff6b4a":""; };
+paintVol();
+$("rhyVol").addEventListener("input",()=>{ paintVol(); applyVol(); try{ localStorage.setItem("cs_vol",$("rhyVol").value); }catch(e){} });
 
 /* ===== バックアップ ===== */
 function blobToDataURL(b){ return new Promise(res=>{ const r=new FileReader(); r.onload=()=>res(r.result); r.readAsDataURL(b); }); }
